@@ -7,6 +7,10 @@ from checker.runner import compile_and_link, remove_files, run_test_case
 
 
 def write_result(report: CheckingReport) -> None:
+    output_dir = os.path.dirname(config.RESULTS_PATH)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+
     with open(config.RESULTS_PATH, "w", encoding="utf-8") as f:
         json.dump(report.to_dict(), f, indent=4, ensure_ascii=False)
 

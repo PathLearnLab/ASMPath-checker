@@ -78,6 +78,7 @@ def _prepare_gdb_commands(
     gdb_commands = [
         "set confirm off",
         "set pagination off",
+        "set disable-randomization off",
         "break _start",
         f"run < {stdin_path} > {stdout_path}"
     ]
