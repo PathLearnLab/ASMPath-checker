@@ -11,8 +11,20 @@ def write_result(report: CheckingReport) -> None:
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
 
+    result = report.to_dict()
+
     with open(config.RESULTS_PATH, "w", encoding="utf-8") as f:
-        json.dump(report.to_dict(), f, indent=4, ensure_ascii=False)
+        json.dump(result, f, indent=4, ensure_ascii=False)
+
+    # Machine-readable result for the Kubernetes worker.
+    print(
+        "ASMPATH_RESULT=" + json.dumps(
+            result,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ),
+        flush=True,
+    )
 
 
 def main() -> None:
