@@ -3,7 +3,7 @@ import os
 
 from checker import config
 from checker.models import CheckingReport, ExerciseTestCasesDocument
-from checker.runner import compile_and_link, remove_files, run_test_case
+from checker.runner import compile_and_link, remove_files, run_test_case, validate_test_case
 
 
 def write_result(report: CheckingReport) -> None:
@@ -54,6 +54,18 @@ def main() -> None:
             CheckingReport(
                 checker_error=True,
                 checker_error_info=f"Failed to parse {config.TEST_CASES_PATH}: {e}",
+            )
+        )
+        return
+
+    try:
+        for test_case in document.test_cases:
+            validate_test_case(test_case)
+    except ValueError as exc:
+        write_result(
+            CheckingReport(
+                checker_error=True,
+                checker_error_info=str(exc),
             )
         )
         return

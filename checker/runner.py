@@ -8,7 +8,7 @@ import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from checker import config, memory_types
-from checker.models import ExerciseTestCase, TestCaseResult, REGISTERS
+from checker.models import ExerciseTestCase, TestCaseResult, REGISTERS, MAX_TOTAL_TEXT
 
 MAX_GDB_OUTPUT = 1024 * 1024
 MAX_STDOUT = 256 * 1024
@@ -17,10 +17,20 @@ PROCESS_TIMEOUT = 10
 SYMBOL_RE = re.compile(r"&([A-Za-z_][A-Za-z0-9_]*)(?::([a-z]+))?\Z")
 
 
-def _limits():
+def _limits(cpu_seconds: int = PROCESS_TIMEOUT + 2) -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_GDB_OUTPUT, MAX_GDB_OUTPUT))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    address_space = 1024 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_AS, (address_space, address_space))
+
+
+def _kill_process_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def remove_files(files: List[str]) -> None:
@@ -56,27 +66,47 @@ def _validate_number(value: Any) -> None:
 
 def _run_limited(args: List[str], timeout: int) -> subprocess.CompletedProcess:
     with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            start_new_session=True,
+            preexec_fn=lambda: _limits(timeout + 1),
+        )
         try:
-            result = subprocess.run(
-                args,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                timeout=timeout,
-                check=False,
-                close_fds=True,
-                preexec_fn=_limits,
-            )
+            process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            _kill_process_group(process.pid)
+            process.wait()
             raise
+        finally:
+            _kill_process_group(process.pid)
 
         output.seek(0)
         diagnostic = output.read(MAX_GDB_OUTPUT).decode("utf-8", errors="replace")
 
-    return subprocess.CompletedProcess(args, result.returncode, diagnostic, "")
+    return subprocess.CompletedProcess(args, process.returncode, diagnostic, "")
+
+
+_FORBIDDEN_ASM_DIRECTIVES = re.compile(
+    r"(?im)^[ \t]*(?:(?:[\w.$#@~?]+):?[ \t]+)?"
+    r"(?:%[ \t]*(?:include|pathsearch|depend)\b|incbin\b)|%![ \t]*|%[ \t]*\{?[ \t]*!"
+)
+
+
+def source_is_allowed(asm_path: str) -> bool:
+    try:
+        with open(asm_path, "r", encoding="utf-8", errors="replace") as source:
+            return not _FORBIDDEN_ASM_DIRECTIVES.search(source.read(MAX_ASM_SOURCE + 1))
+    except OSError:
+        return False
 
 
 def compile_and_link(asm_path: str, obj_path: str, exec_path: str) -> bool:
+    if not source_is_allowed(asm_path):
+        return False
     try:
         if os.path.getsize(asm_path) > MAX_ASM_SOURCE:
             return False
@@ -156,12 +186,12 @@ def _prepare_gdb_commands(
         "set confirm off",
         "set pagination off",
         "set disable-randomization off",
-        "break _start",
+        "tbreak _start",
         f"run < {stdin_path} > {stdout_path}",
     ]
 
     _append_gdb_initial_state_commands(commands, initial_state)
-    commands.extend(["catch syscall exit", "continue"])
+    commands.extend(["catch syscall exit exit_group", "continue"])
     _append_gdb_expected_state_commands(commands, expected_state)
     commands.append("quit")
     return commands
@@ -174,20 +204,26 @@ def _execute_gdb(
     expected_state: Dict[str, Any],
     timeout: int,
 ) -> Tuple[List[str], Dict[str, Any], Optional[str], bool]:
+    gdb_timeout = min(timeout, PROCESS_TIMEOUT)
+
     with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(
+            ["gdb", "-batch", "-q", "-nx", "-x", gdb_logic_path, exec_file],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            start_new_session=True,
+            preexec_fn=lambda: _limits(gdb_timeout + 5),
+        )
         try:
-            process = subprocess.run(
-                ["gdb", "-batch", "-q", "-x", gdb_logic_path, exec_file],
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                timeout=min(timeout, PROCESS_TIMEOUT),
-                check=False,
-                close_fds=True,
-                preexec_fn=_limits,
-            )
+            process.wait(timeout=gdb_timeout)
         except subprocess.TimeoutExpired:
+            _kill_process_group(process.pid)
+            process.wait()
             raise
+        finally:
+            _kill_process_group(process.pid)
 
         output.seek(0)
         full_gdb_output = output.read(MAX_GDB_OUTPUT).decode(
@@ -267,6 +303,14 @@ def _values_match(key: str, actual: Any, expected: Any) -> bool:
             )
 
     return actual == expected
+
+
+def validate_test_case(test_case: ExerciseTestCase) -> None:
+    if not test_case.expected_state and not test_case.expected_stdout:
+        raise ValueError(
+            f"Test case '{test_case.id}' has no expectations "
+            "(expectedState or expectedStdout)"
+        )
 
 
 def run_test_case(exec_file: str, test_case: ExerciseTestCase) -> TestCaseResult:
