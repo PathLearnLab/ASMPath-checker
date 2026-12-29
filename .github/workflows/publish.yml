@@ -42,9 +42,50 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/pathlearnlab/asmpath-checker
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest
+
       - name: Build and publish
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ghcr.io/pathlearnlab/asmpath-checker:sha-${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  update-manifest:
+    needs: publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/security/kubernetes-sandbox'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itres-deployment
+          token: ${{ secrets.GH_TOKEN }}
+          ref: main
+      - name: Set image tag and push
+        env:
+          IMAGE: ghcr.io/pathlearnlab/asmpath-checker
+        run: |
+          TAG="sha-$GITHUB_SHA"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+          git fetch origin main && git reset --hard origin/main
+          (cd apps/asmpath/base && kustomize edit set image "$IMAGE=$IMAGE:$TAG")
+          files=$(grep -rlE "$IMAGE:[A-Za-z0-9._-]+" apps/asmpath || true)
+          if [ -z "$files" ]; then echo "::error::CHECKER_IMAGE не найден в apps/asmpath"; exit 1; fi
+          sed -i -E "s#$IMAGE:[A-Za-z0-9._-]+#$IMAGE:$TAG#g" $files
+          git add apps/asmpath
+          if git diff --cached --quiet; then echo "тег уже стоит"; exit 0; fi
+          git commit -m "chore(asmpath): ${IMAGE##*/} $TAG"
+          if git push origin HEAD:main; then exit 0; fi
+          sleep $((attempt * 3))
+          done
+          exit 1
