@@ -192,6 +192,13 @@ def _prepare_gdb_commands(
 
     _append_gdb_initial_state_commands(commands, initial_state)
     commands.extend(["catch syscall exit exit_group", "continue"])
+    if "$rax" in expected_state:
+        # на входе в syscall ядро уже положило в rax -ENOSYS, номер вызова лежит в orig_rax
+        commands.extend([
+            "if $rax == -38 && ($orig_rax == 60 || $orig_rax == 231)",
+            "set $rax = $orig_rax",
+            "end",
+        ])
     _append_gdb_expected_state_commands(commands, expected_state)
     commands.append("quit")
     return commands
@@ -354,7 +361,10 @@ def run_test_case(exec_file: str, test_case: ExerciseTestCase) -> TestCaseResult
             config.STDOUT_PATH,
         ])
 
-    stdout_passed = actual_stdout == test_case.expected_stdout
+    # actual lines are stripped and blank ones dropped, so compare the expectation the same way
+    stdout_passed = actual_stdout == [
+        line.strip() for line in test_case.expected_stdout if line.strip()
+    ]
     state_passed = all(
         _values_match(key, actual_state.get(key), expected)
         for key, expected in test_case.expected_state.items()

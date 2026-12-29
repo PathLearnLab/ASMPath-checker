@@ -108,10 +108,10 @@ class ExerciseTestCase:
         return cls(
             id=str(test_id)[:128],
             description=description,
-            initial_state=_validate_state(data.get("initialState", {}), "initialState"),
-            expected_state=_validate_state(data.get("expectedState", {}), "expectedState"),
-            stdin=_validate_text_list(data.get("stdin", []), "stdin"),
-            expected_stdout=_validate_text_list(data.get("expectedStdout", []), "expectedStdout"),
+            initial_state=_validate_state(data.get("initialState") or {}, "initialState"),
+            expected_state=_validate_state(data.get("expectedState") or {}, "expectedState"),
+            stdin=_validate_text_list(data.get("stdin") or [], "stdin"),
+            expected_stdout=_validate_text_list(data.get("expectedStdout") or [], "expectedStdout"),
         )
 
 

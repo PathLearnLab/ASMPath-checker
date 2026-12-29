@@ -127,5 +127,15 @@ class CheckerTest(unittest.TestCase):
         self.assertTrue(r["checkerError"], r)
 
 
+
+class NullFieldsTest(unittest.TestCase):
+    def test_backend_nulls_are_treated_as_empty(self):
+        from checker.models import ExerciseTestCase
+
+        case = ExerciseTestCase.from_dict({"id": "test_1", "description": None, "initialState": None,
+                                           "expectedState": None, "stdin": None, "expectedStdout": ["ok"]})
+        self.assertEqual((case.initial_state, case.expected_state, case.stdin), ({}, {}, []))
+
+
 if __name__ == "__main__":
     unittest.main()
