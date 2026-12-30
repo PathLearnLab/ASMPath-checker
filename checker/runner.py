@@ -104,8 +104,21 @@ def source_is_allowed(asm_path: str) -> bool:
         return False
 
 
-def compile_and_link(asm_path: str, obj_path: str, exec_path: str) -> bool:
+def _clean_diagnostic(text: str, asm_path: str, obj_path: str) -> str:
+    """Сообщения nasm/ld без внутренних путей песочницы."""
+    text = text.replace(asm_path, "solution.asm").replace(obj_path, "solution.o")
+    return text.replace("\x00", "").strip()[:2000]
+
+
+def compile_and_link(
+    asm_path: str,
+    obj_path: str,
+    exec_path: str,
+    diagnostics: Optional[List[str]] = None,
+) -> bool:
     if not source_is_allowed(asm_path):
+        if diagnostics is not None:
+            diagnostics.append("Директивы %include, incbin и %! запрещены.")
         return False
     try:
         if os.path.getsize(asm_path) > MAX_ASM_SOURCE:
@@ -116,12 +129,16 @@ def compile_and_link(asm_path: str, obj_path: str, exec_path: str) -> bool:
             PROCESS_TIMEOUT,
         )
         if compile_result.returncode != 0:
+            if diagnostics is not None:
+                diagnostics.append(_clean_diagnostic(compile_result.stdout, asm_path, obj_path))
             return False
 
         link_result = _run_limited(
             ["ld", obj_path, "-o", exec_path],
             PROCESS_TIMEOUT,
         )
+        if link_result.returncode != 0 and diagnostics is not None:
+            diagnostics.append(_clean_diagnostic(link_result.stdout, asm_path, obj_path))
         return link_result.returncode == 0
 
     except (OSError, subprocess.TimeoutExpired):

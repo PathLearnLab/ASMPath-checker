@@ -70,8 +70,12 @@ def main() -> None:
         )
         return
 
-    if not compile_and_link(config.SOLUTION_ASM_PATH, config.OBJ_FILE, config.EXEC_FILE):
-        write_result(CheckingReport(compilation_error=True))
+    diagnostics = []
+    if not compile_and_link(config.SOLUTION_ASM_PATH, config.OBJ_FILE, config.EXEC_FILE, diagnostics):
+        write_result(CheckingReport(
+            compilation_error=True,
+            checker_error_info="\n".join(diagnostics) or None,
+        ))
         remove_files([config.OBJ_FILE, config.EXEC_FILE])
         return
 
